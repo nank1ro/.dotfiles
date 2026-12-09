@@ -44,6 +44,13 @@ The test: Every changed line should trace directly to the user's request.
 
 ## 4. Goal-Driven Execution
 
+For SSH work, reuse the authenticated connection across commands and agents. For
+`coolify`, check the existing master with `ssh -O check coolify`. If it is
+running, use `ssh -o ControlMaster=no -o ProxyCommand=false coolify` so a
+closed socket cannot silently trigger another login. If a new connection is
+needed, establish one shared master, verify it, and keep it open for the whole
+task. Batch independent remote checks. Ask for authentication only once if needed.
+
 **Define success criteria. Loop until verified.**
 
 Transform tasks into verifiable goals:
