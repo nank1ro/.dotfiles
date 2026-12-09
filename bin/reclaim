@@ -657,6 +657,8 @@ agent_wts() {
     printf '%s\n' "$HOME"/.t3/worktrees/*/*/ "$HOME"/.codex/worktrees/*/*/; } |
   while IFS= read -r w; do w=${w%/}; [[ -d "$w" ]] && printf '%s\n' "$w"; done
 }
+# Go marks its module cache read-only; rm and `git worktree remove` cannot delete inside such dirs.
+unlock() { chmod -R u+w "$1" 2>/dev/null || true; }
 # Prints the shared .git dir of a worktree that git still tracks; fails for orphans.
 wt_common() {
   local gd; gd=$(sed -n 's/^gitdir: //p' "$1/.git" 2>/dev/null)
@@ -690,13 +692,13 @@ while IFS= read -r -u 3 w; do
   st=$(git -C "$w" status --porcelain 2>/dev/null) || { note "!! kept (git status failed): $w"; kept+=("$w │ git status failed"); continue; }
   [[ -z "$st" ]] || { note "!! kept (uncommitted changes): $w"; kept+=("$w │ uncommitted changes"); continue; }
   [[ -n "$(git -C "$w" for-each-ref --count=1 --contains HEAD refs/heads refs/remotes 2>/dev/null)" ]] || { note "!! kept (commits on no branch): $w"; kept+=("$w │ commits on no branch"); continue; }
-  git -C "$common" worktree remove "$w" </dev/null >/dev/null 2>&1 && note "removed $w"
+  unlock "$w"; git -C "$common" worktree remove "$w" </dev/null >/dev/null 2>&1 && note "removed $w"
 done 3< <(agent_wts)
 sp
 if [[ $ASK == 1 ]] && (( ${#kept[@]} )); then
   while IFS= read -r l; do
     [[ -n "$l" ]] || continue; w=${l%% │*}
-    { common=$(wt_common "$w") && git -C "$common" worktree remove --force --force "$w" </dev/null >/dev/null 2>&1; } || mark '38;5;208' "could not remove $w"
+    { common=$(wt_common "$w") && unlock "$w" && git -C "$common" worktree remove --force --force "$w" </dev/null >/dev/null 2>&1; } || mark '38;5;208' "could not remove $w"
   done < <(pick "Stale worktrees kept for safety: tick any to delete anyway (their work is lost)" "" "${kept[@]}")
 fi
 
@@ -734,7 +736,7 @@ if [[ $ASK == 1 ]]; then
   if (( ${#labels[@]} )); then
     while IFS= read -r l; do
       [[ -n "$l" ]] || continue; w=${l%% │*}
-      { common=$(wt_common "$w") && git -C "$common" worktree remove --force --force "$w" </dev/null >/dev/null 2>&1; } || mark '38;5;208' "could not remove $w"
+      { common=$(wt_common "$w") && unlock "$w" && git -C "$common" worktree remove --force --force "$w" </dev/null >/dev/null 2>&1; } || mark '38;5;208' "could not remove $w"
     done < <(pick "Linked worktrees to delete (x toggles, enter confirms)" "$sel" "${labels[@]}")
     for g in "${wtrepos[@]}"; do git -C "${g%/.git}" worktree prune </dev/null >/dev/null 2>&1; done
   fi
@@ -745,7 +747,9 @@ if [[ $ASK == 1 ]]; then
   orphans=()
   while IFS= read -r w; do wt_common "$w" >/dev/null || orphans+=("$w"); done < <(agent_wts)
   if (( ${#orphans[@]} )); then
-    while IFS= read -r w; do [[ -n "$w" ]] && rm -rf "$w"; done \
+    while IFS= read -r w; do
+      [[ -n "$w" ]] || continue; unlock "$w"; rm -rf "$w" 2>/dev/null || mark '38;5;208' "could not remove $w"
+    done \
       < <(pick "Worktree dirs git no longer tracks (contents are lost): untick any to keep" "*" "${orphans[@]}")
   fi
 fi
@@ -823,7 +827,7 @@ if [[ $ASK == 1 ]]; then
   if (( ${#data[@]} )); then
     while IFS= read -r l; do
       [[ -n "$l" ]] || continue; f=${l%% │*}
-      if [[ $f == "/Users/Deleted Users/"* ]]; then sudo -n rm -rf "$f"; else rm -rf "$f"; fi
+      if [[ $f == "/Users/Deleted Users/"* ]]; then sudo -n rm -rf "$f" 2>/dev/null; else unlock "$f"; rm -rf "$f" 2>/dev/null; fi || mark '38;5;208' "could not remove $f"
       [[ $f == *.xcarchive ]] && rmdir "${f%/*}" 2>/dev/null  # drop the now-empty date folder
     done < <(pick "Real data, not cache: tick only what you want deleted for good" "" "${data[@]}")
   fi
